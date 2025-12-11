@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>지뢰찾기 게임</title>
+    <!-- Tailwind CSS 로드 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 캔버스 3D 효과를 위한 기본 배경 설정 */
+        body {
+            background-color: #f0f0f0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
+
+        /* 게임 컨테이너 스타일 */
+        #game-container {
+            background-color: #c0c0c0; /* 전통적인 지뢰찾기 배경색 */
+            border: 6px solid;
+            border-color: #fff #808080 #808080 #fff; /* 3D 효과를 위한 밝고 어두운 경계 */
+            padding: 10px;
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.2);
+        }
+
+        /* 캔버스 스타일 */
+        #minesweeper-canvas {
+            display: block;
+            background-color: #d3d3d3;
+            cursor: pointer;
+            border: 3px solid #808080; /* 내부 경계 */
+        }
+
+        /* 숫자별 색상 (지뢰찾기 표준) */
+        .color-1 { color: #0000ff; } /* Blue */
+        .color-2 { color: #008000; } /* Green */
+        .color-3 { color: #ff0000; } /* Red */
+        .color-4 { color: #000080; } /* Dark Blue / Navy */
+        .color-5 { color: #800000; } /* Maroon */
+        .color-6 { color: #008080; } /* Teal */
+        .color-7 { color: #000000; } /* Black */
+        .color-8 { color: #808080; } /* Gray */
+
+        /* 버튼 스타일 */
+        .game-button {
+            border: 3px solid;
+            border-color: #fff #808080 #808080 #fff;
+            padding: 4px 12px;
+            font-weight: bold;
+            font-family: 'Inter', sans-serif;
+            cursor: pointer;
+            transition: all 0.05s;
+        }
+        .game-button:active {
+            border-color: #808080 #fff #fff #808080; /* 눌렸을 때 효과 */
+        }
+    </style>
+</head>
+<body class="bg-gray-100 font-sans antialiased">
+
+    <div id="game-container" class="rounded-lg">
+        <!-- 게임 정보 및 컨트롤 패널 -->
+        <div class="flex justify-between items-center mb-4 p-2 bg-[#c0c0c0] border-2 border-white">
+            <div id="mine-count" class="bg-black text-red-500 font-mono text-xl p-1 rounded-sm shadow-inner">000</div>
+            <button id="restart-button" class="game-button text-2xl" onclick="initGame()">
+                &#x1F603; <!-- 웃는 이모티콘 -->
+            </button>
+            <div id="time-display" class="bg-black text-red-500 font-mono text-xl p-1 rounded-sm shadow-inner">000</div>
+        </div>
+        
+        <!-- Canvas 게임 보드 -->
+        <canvas id="minesweeper-canvas"></canvas>
+
+        <!-- 게임 상태 메시지 -->
+        <div id="status-message" class="text-center mt-4 text-lg font-bold text-gray-800">게임을 시작하세요!</div>
+    </div>
+
+    <script>
+        // === 상수 및 변수 설정 ===
+        const GRID_SIZE = 15;
+        const NUM_MINES = 30;
+        const CELL_SIZE = 30; // 픽셀
+        const CANVAS_WIDTH = GRID_SIZE * CELL_SIZE;
+        const CANVAS_HEIGHT = GRID_SIZE * CELL_SIZE;
+        
+        // Canvas 요소와 2D 렌더링 컨텍스트
+        const canvas = document.getElementById('minesweeper-canvas');
+        const ctx = canvas.getContext('2d');
+        
+        // UI 요소
+        const mineCountDisplay = document.getElementById('mine-count');
+        const timeDisplay = document.getElementById('time-display');
+        const restartButton = document.getElementById('restart-button');
+        const statusMessage = document.getElementById('status-message');
+
+        // 게임 상태
+        let realBoard = []; // 실제 지뢰/숫자 보드 (9: 지뢰, 0-8: 인접 지뢰 수)
+        let displayBoard = []; // 사용자 화면 보드 (0: 닫힘, 1: 깃발, 2: 열림)
+        let openedCells = 0;
+        let flaggedMines = 0;
+        let isGameOver = false;
+        let isGameStarted = false;
+        let timer = 0;
+        let timerInterval;
+
+        // 숫자별 색상 매핑
+        const NUMBER_COLORS = [
+            'transparent', // 0은 표시하지 않음
+            '#0000ff', // 1 (Blue)
+            '#008000', // 2 (Green)
+            '#ff0000', // 3 (Red)
+            '#000080', // 4 (Navy)
+            '#800000', // 5 (Maroon)
+            '#008080', // 6 (Teal)
+            '#000000', // 7 (Black)
+            '#808080'  // 8 (Gray)
+        ];
+
+        // 주변 8방향 좌표 변화량
+        const DIRECTIONS = [
+            [-1, -1], [-1, 0], [-1, 1],
+            [0, -1],          [0, 1],
+            [1, -1],  [1, 0],  [1, 1]
+        ];
+
+        // === 유틸리티 함수 ===
+
+        /**
+         * 보드 경계 내의 유효한 좌표인지 확인합니다.
+         * @param {number} r 행 인덱스
+         * @param {number} c 열 인덱스
+         * @returns {boolean} 유효성 여부
+         */
+        function isValid(r, c) {
+            return r >= 0 && r < GRID_SIZE && c >= 0 && c < GRID_SIZE;
+        }
+
+        // === 게임 초기화 및 설정 ===
+
+        /**
+         * 캔버스 크기를 설정하고 게임을 초기화합니다.
+         */
+        window.onload = function() {
+            canvas.width = CANVAS_WIDTH;
+            canvas.height = CANVAS_HEIGHT;
+            canvas.oncontextmenu = () => false; // 우클릭 메뉴 방지
+            canvas.addEventListener('mousedown', handleCanvasClick);
+            initGame();
+        };
+
+        /**
+         * 게임 보드를 초기 상태로 설정하고 게임을 시작합니다.
+         */
+        function initGame() {
+            // 타이머 초기화
+            clearInterval(timerInterval);
+            timer = 0;
+            timeDisplay.textContent = '000';
+            
+            // 상태 초기화
+            isGameOver = false;
+            isGameStarted = false;
+            openedCells = 0;
+            flaggedMines = 0;
+            mineCountDisplay.textContent = String(NUM_MINES).padStart(3, '0');
+            statusMessage.textContent = "지뢰를 피해 모든 칸을 열어보세요!";
+            restartButton.innerHTML = '&#x1F603;'; // 웃는 얼굴
+
+            // 보드 초기화 및 지뢰 배치
+            realBoard = Array(GRID_SIZE).fill(0).map(() => Array(GRID_SIZE).fill(0));
+            displayBoard = Array(GRID_SIZE).fill(0).map(() => Array(GRID_SIZE).fill(0));
+            
+            placeMines();
+            calculateNumbers();
+            drawBoard();
+        }
+
+        /**
+         * 실제 보드에 지뢰(9)를 무작위로 배치합니다.
+         */
+        function placeMines() {
+            let minesPlaced = 0;
+            while (minesPlaced < NUM_MINES) {
+                const r = Math.floor(Math.random() * GRID_SIZE);
+                const c = Math.floor(Math.random() * GRID_SIZE);
+                
+                // 이미 지뢰가 없으면 배치 (9 = Mine)
+                if (realBoard[r][c] !== 9) {
+                    realBoard[r][c] = 9;
+                    minesPlaced++;
+                }
+            }
+        }
+
+        /**
+         * 지뢰가 없는 칸에 인접한 지뢰의 개수를 계산하여 채워넣습니다.
+         */
+        function calculateNumbers() {
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    // 지뢰 칸은 건너뜀
+                    if (realBoard[r][c] === 9) {
+                        continue;
+                    }
+
+                    let mineCount = 0;
+                    
+                    // 주변 8칸 확인
+                    for (const [dr, dc] of DIRECTIONS) {
+                        const nr = r + dr;
+                        const nc = c + dc;
+                        
+                        // 경계를 벗어나지 않고 지뢰(9)가 있으면 카운트
+                        if (isValid(nr, nc) && realBoard[nr][nc] === 9) {
+                            mineCount++;
+                        }
+                    }
+                    
+                    realBoard[r][c] = mineCount;
+                }
+            }
+        }
+
+        // === 게임 플레이 및 로직 ===
+
+        /**
+         * 타이머를 시작합니다.
+         */
+        function startTimer() {
+            if (timerInterval) return;
+            timerInterval = setInterval(() => {
+                timer++;
+                timeDisplay.textContent = String(timer).padStart(3, '0');
+                if (timer >= 999) {
+                    clearInterval(timerInterval);
+                    timeDisplay.textContent = '999';
+                }
+            }, 1000);
+        }
+
+        /**
+         * 캔버스 클릭 이벤트(좌클릭: 열기, 우클릭: 깃발)를 처리합니다.
+         * @param {MouseEvent} event 마우스 이벤트 객체
+         */
+        function handleCanvasClick(event) {
+            if (isGameOver) return;
+            if (!isGameStarted) {
+                isGameStarted = true;
+                startTimer();
+            }
+
+            const rect = canvas.getBoundingClientRect();
+            const x = event.clientX - rect.left;
+            const y = event.clientY - rect.top;
+
+            const r = Math.floor(y / CELL_SIZE);
+            const c = Math.floor(x / CELL_SIZE);
+
+            if (!isValid(r, c)) return;
+
+            if (event.button === 0) { // 좌클릭 (칸 열기)
+                revealCell(r, c);
+            } else if (event.button === 2) { // 우클릭 (깃발/물음표/닫힘 토글)
+                toggleFlag(r, c);
+            }
+            
+            drawBoard();
+            checkWin();
+        }
+
+        /**
+         * 칸에 깃발(1) 또는 물음표(2)를 토글합니다.
+         * @param {number} r 행 인덱스
+         * @param {number} c 열 인덱스
+         */
+        function toggleFlag(r, c) {
+            if (displayBoard[r][c] === 2) return; // 이미 열린 칸은 무시
+
+            if (displayBoard[r][c] === 0) { // 닫힘 -> 깃발
+                displayBoard[r][c] = 1;
+                // 깃발 수 업데이트 (지뢰 개수 카운트와 연동)
+                mineCountDisplay.textContent = String(NUM_MINES - getFlagCount()).padStart(3, '0');
+            } else if (displayBoard[r][c] === 1) { // 깃발 -> 닫힘
+                displayBoard[r][c] = 0;
+                // 깃발 수 업데이트
+                mineCountDisplay.textContent = String(NUM_MINES - getFlagCount()).padStart(3, '0');
+            }
+        }
+
+        /**
+         * 현재 깃발 개수를 반환합니다.
+         * @returns {number} 깃발 개수
+         */
+        function getFlagCount() {
+            let count = 0;
+            for(let r=0; r<GRID_SIZE; r++) {
+                for(let c=0; c<GRID_SIZE; c++) {
+                    if(displayBoard[r][c] === 1) count++;
+                }
+            }
+            return count;
+        }
+
+
+        /**
+         * 특정 칸을 열고 게임 로직을 처리합니다. (재귀 포함)
+         * @param {number} r 행 인덱스
+         * @param {number} c 열 인덱스
+         */
+        function revealCell(r, c) {
+            if (!isValid(r, c) || displayBoard[r][c] === 2 || displayBoard[r][c] === 1) {
+                return; // 유효하지 않거나 이미 열렸거나 깃발이 꽂힌 칸은 무시
+            }
+
+            // 칸 열림 처리
+            displayBoard[r][c] = 2; // 2: 열림
+            openedCells++;
+
+            // 1. 지뢰를 열었을 때
+            if (realBoard[r][c] === 9) {
+                gameOver(false); // 패배
+                return;
+            }
+
+            // 2. 숫자가 0인 빈 칸을 열었을 때 (자동 열기)
+            if (realBoard[r][c] === 0) {
+                // 주변 8칸에 대해 재귀적으로 revealCell 호출
+                for (const [dr, dc] of DIRECTIONS) {
+                    revealCell(r + dr, c + dc);
+                }
+            }
+            // 3. 숫자가 있는 칸을 열었을 때 (자동 열기 중단)
+            // (이미 displayBoard[r][c] = 2로 설정됨)
+        }
+
+        /**
+         * 게임 승리 조건을 확인합니다.
+         */
+        function checkWin() {
+            // 승리 조건: (총 칸 수) - (지뢰 수) == (열린 칸 수)
+            const safeCells = GRID_SIZE * GRID_SIZE - NUM_MINES;
+            
+            if (openedCells === safeCells) {
+                gameOver(true); // 승리
+            }
+        }
+
+        /**
+         * 게임 종료 상태를 처리합니다.
+         * @param {boolean} won 승리 여부 (true: 승리, false: 패배)
+         */
+        function gameOver(won) {
+            isGameOver = true;
+            clearInterval(timerInterval);
+
+            if (won) {
+                statusMessage.textContent = "🎉 축하합니다! 지뢰를 모두 피했습니다!";
+                restartButton.innerHTML = '&#x1F60E;'; // 선글라스 이모티콘
+            } else {
+                statusMessage.textContent = "💥 지뢰를 밟았습니다! 게임 오버.";
+                restartButton.innerHTML = '&#x1F62D;'; // 우는 이모티콘
+                // 모든 지뢰를 표시
+                for (let r = 0; r < GRID_SIZE; r++) {
+                    for (let c = 0; c < GRID_SIZE; c++) {
+                        if (realBoard[r][c] === 9 && displayBoard[r][c] !== 1) {
+                            displayBoard[r][c] = 3; // 3: 패배 시 보여줄 지뢰 (붉은색)
+                        } else if (displayBoard[r][c] === 1 && realBoard[r][c] !== 9) {
+                             displayBoard[r][c] = 4; // 4: 잘못된 깃발 (X 표시)
+                        }
+                    }
+                }
+            }
+            drawBoard(); // 최종 상태 그리기
+        }
+
+
+        // === 캔버스 드로잉 함수 ===
+
+        /**
+         * 현재 게임 상태를 캔버스에 그립니다.
+         */
+        function drawBoard() {
+            ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+            ctx.font = `${CELL_SIZE * 0.6}px 'Consolas', monospace`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    const x = c * CELL_SIZE;
+                    const y = r * CELL_SIZE;
+                    const cellState = displayBoard[r][c];
+
+                    // 1. 셀 배경 그리기 (닫힌 칸: 3D 효과, 열린 칸: 평평함)
+                    if (cellState === 2) { // 열린 칸
+                        ctx.fillStyle = '#D3D3D3'; // 연한 회색
+                        ctx.fillRect(x, y, CELL_SIZE, CELL_SIZE);
+                        ctx.strokeStyle = '#a0a0a0'; // 열린 칸 테두리
+                        ctx.lineWidth = 1;
+                        ctx.strokeRect(x, y, CELL_SIZE, CELL_SIZE);
+                    } else { // 닫힌 칸 (0: 닫힘, 1: 깃발)
+                        ctx.fillStyle = '#C0C0C0'; // 기본 회색
+                        ctx.fillRect(x, y, CELL_SIZE, CELL_SIZE);
+                        
+                        // 3D 효과 그리기
+                        ctx.beginPath();
+                        ctx.strokeStyle = '#FFFFFF'; // 위, 왼쪽 하이라이트
+                        ctx.lineWidth = 3;
+                        ctx.moveTo(x, y + CELL_SIZE);
+                        ctx.lineTo(x, y);
+                        ctx.lineTo(x + CELL_SIZE, y);
+                        ctx.stroke();
+
+                        ctx.beginPath();
+                        ctx.strokeStyle = '#808080'; // 아래, 오른쪽 그림자
+                        ctx.moveTo(x + CELL_SIZE, y);
+                        ctx.lineTo(x + CELL_SIZE, y + CELL_SIZE);
+                        ctx.lineTo(x, y + CELL_SIZE);
+                        ctx.stroke();
+                    }
+
+                    // 2. 내용 그리기 (숫자, 지뢰, 깃발)
+                    const centerX = x + CELL_SIZE / 2;
+                    const centerY = y + CELL_SIZE / 2;
+                    const realValue = realBoard[r][c];
+
+                    if (cellState === 2) { // 열린 칸
+                        if (realValue === 9) { // 지뢰 (패배 시 열림)
+                            ctx.fillStyle = '#000000'; // 검은색 폭발 배경 (깔끔함을 위해)
+                            ctx.fillRect(x + 2, y + 2, CELL_SIZE - 4, CELL_SIZE - 4);
+                            ctx.fillStyle = 'red';
+                            ctx.fillText('💣', centerX, centerY);
+                        } else if (realValue > 0) { // 숫자
+                            ctx.fillStyle = NUMBER_COLORS[realValue];
+                            ctx.fillText(realValue, centerX, centerY + 1); // 미세 조정
+                        }
+                    } else if (cellState === 1) { // 깃발
+                        ctx.fillStyle = '#FFD700'; // 금색 깃발
+                        ctx.fillText('🚩', centerX, centerY);
+                    } else if (cellState === 3) { // 게임 오버 시 지뢰 (안 밟은 지뢰)
+                        ctx.fillStyle = '#000000';
+                        ctx.fillText('💣', centerX, centerY);
+                    } else if (cellState === 4) { // 게임 오버 시 잘못된 깃발 (X 표시)
+                        ctx.fillStyle = '#ff0000';
+                        ctx.fillText('❌', centerX, centerY);
+                    }
+                }
+            }
+        }
+    </script>
+</body>
+</html>
